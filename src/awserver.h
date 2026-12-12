@@ -37,7 +37,8 @@ public:
     // 默认服务端数据目录：%APPDATA%\aw-qtui\aw-qtui\server（与客户端 ini 同一根）
     static QString defaultServerDataDir();
 
-    // 拉起本地 server（startDetached，工作目录=数据目录）。已监听则不重复拉起。
+    // 拉起本地 server（独立进程，工作目录=数据目录）。已监听则不重复拉起。
+    // Windows 上以 CREATE_NO_WINDOW 派生，不会弹出控制台窗口。
     // 返回 true 表示已确保 server 在运行（要么已在、要么启动下发成功）。
     bool ensureServerRunning(const QString &host, quint16 port, const QString &dataDir);
 
@@ -46,11 +47,16 @@ public:
                   int intervalMs = 15000);
     bool watchEnabled() const { return m_watch; }
 
-    // 自启：注册/移除 Task Scheduler ONLOGON 任务（当前用户，无需 admin），
-    // 任务带失败重启策略（RestartCount）。server 独立于客户端常驻，客户端没开也采集。
+    // 自启：注册/移除 HKCU Run 项（当前用户登录自启，无需 admin）。
+    // 注册的不是 aw-server.exe 本身（console 程序登录时会弹控制台窗口），而是本 exe
+    // 的 --spawn-server 旁路：由无控制台的 GUI 进程以 CREATE_NO_WINDOW 派生服务端。
     static bool installAutostart(const QString &serverExe, const QString &dataDir, quint16 port);
     static bool uninstallAutostart();
     static bool autostartInstalled();
+
+    // --spawn-server 自启旁路（main() 在构造 QApplication 之前调用）。
+    // 不是该模式返回 -1；是则完成派生并以返回值作为进程退出码。
+    static int spawnServerIfBootstrapMode();
 
     // 防火墙（与 LocalSend 同策略）：程序**不代写规则、不提权**，入站放行交给
     // Windows 首次监听时的「允许访问」弹窗（普通权限，点一次允许即建规则），

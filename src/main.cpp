@@ -133,6 +133,15 @@ int main(int argc, char *argv[])
     // 托盘图标走 QSystemTrayIcon::setIcon 运行时绘制，不受此影响，故此前任务栏与托盘图标不一致。
     SetCurrentProcessExplicitAppUserModelID(L"aw-qtui.App");
 
+    // HKCU Run 的 aw-qtui-server 项以 `awqtui.exe --spawn-server ...` 调起本进程：
+    // GUI exe 没有控制台，在这里（QApplication 之前）派生出 server 后立即退出，
+    // 避免登录时弹一个 aw-server 控制台窗口。非该模式返回 -1，继续正常启动。
+    {
+        const int spawnRc = ServerLauncher::spawnServerIfBootstrapMode();
+        if (spawnRc >= 0)
+            return spawnRc;
+    }
+
     QApplication app(argc, argv);
     qDebug() << "QApplication created";
     QApplication::setApplicationName(QStringLiteral("aw-qtui"));

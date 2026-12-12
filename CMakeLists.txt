@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(aw-qtui VERSION 0.1.44 LANGUAGES CXX)
+project(aw-qtui VERSION 0.1.46 LANGUAGES CXX)
 
 # Ninja 编译 .rc 资源（exe 内嵌图标）需要 CMP0116=NEW（CMake 3.19+ 引入）。
 # 显式设定而非抬高 cmake_minimum_required，保留 3.16 的最低版本声明。
@@ -143,9 +143,10 @@ target_link_libraries(awqtui PRIVATE
     Qt6::Network
 )
 
-# 原生 DNS-SD：链接 Dnsapi；GetExtendedTcpTable 需要 iphlpapi；GetDpiForMonitor 需要 shcore
+# 原生 DNS-SD：链接 Dnsapi；GetExtendedTcpTable 需要 iphlpapi；GetDpiForMonitor 需要 shcore；
+# CommandLineToArgvW（--spawn-server 自启旁路解析命令行）需要 Shell32
 if(WIN32)
-    target_link_libraries(awqtui PRIVATE Dnsapi iphlpapi shcore)
+    target_link_libraries(awqtui PRIVATE Dnsapi iphlpapi shcore Shell32)
 
     # exe 内嵌图标：任务管理器 / 资源管理器只读 exe 里的图标资源，
     # 运行时 app.setWindowIcon(makeAppIcon()) 影响不到它们。
