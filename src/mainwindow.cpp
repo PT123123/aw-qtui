@@ -247,13 +247,12 @@ MainWindow::MainWindow(const QString &serverUrl, QWidget *parent) : QMainWindow(
     connect(t, &QTimer::timeout, this, &MainWindow::updateStatus);
     t->start(30000);
     QTimer::singleShot(0, this, &MainWindow::updateStatus);
-    // 远端变更监视：服务端每有远端数据落地就递增 revision，这里低频轮询，值变了才刷新。
-    // 15 秒既有「即时感」，又不会在连续同步时反复重建列表。
+    // 远端变更监视：服务端每有远端数据落地就递增 revision。用长轮询挂起请求，
+    // 变化时毫秒级唤醒刷新；空闲时也不再有「每 15 秒一次」的固定请求。
     m_remoteTimer = new QTimer(this);
-    m_remoteTimer->setInterval(15000);
+    m_remoteTimer->setSingleShot(true);
     connect(m_remoteTimer, &QTimer::timeout, this, &MainWindow::pollRemoteChanges);
-    m_remoteTimer->start();
-    QTimer::singleShot(3000, this, &MainWindow::pollRemoteChanges); // 首次只取基线，不刷新
+    m_remoteTimer->start(3000); // 启动后先取基线，再进入长轮询
     // 窗口显示后应用 DWM 系统背景（Mica/Acrylic），需 HWND 就绪
     QTimer::singleShot(0, this, &MainWindow::applyDwmBackdrop);
 
@@ -988,45 +987,75 @@ void MainWindow::updateStatus()
         m_syncService->heartbeat();
 }
 
-// 远端变更监视：轮询 GET /api/0/sync/revision。
+// 远端变更监视：长轮询 GET /api/0/sync/revision?since=<已知值>。
 // 修订号只在本机业务库被「远端」改动过（快照合并有新应用/归档）时递增，所以值变了
 // 就说明有远端数据落地 → 静默刷新列表。没有它的时候，服务端就算已经把手机的数据拉
 // 回来了，界面也不会重载，用户看到的和「根本没同步」一模一样。
+//
+// 长轮询的两个好处：① 远端落地后毫秒级刷新（旧版固定 15s 才看到）；
+// ② 空闲时不再每 15s 发一次请求，而是一个请求静静挂着。
 void MainWindow::pollRemoteChanges()
 {
-    if (!m_api)
+    if (!m_api || m_remotePollInFlight)
         return;
-    // 用户正在弹窗里编辑/确认时不打断，等下一轮
-    if (QApplication::activeModalWidget())
+    // 用户正在弹窗里编辑/确认时不打断，稍后再试
+    if (QApplication::activeModalWidget()) {
+        m_remoteTimer->start(1000);
         return;
+    }
+    // 上次变更到达时正在弹窗：现在补刷，避免「数据早到了但界面不动」
+    if (m_remoteRefreshPending) {
+        m_remoteRefreshPending = false;
+        applyRemoteRefresh();
+    }
 
-    QNetworkReply *r = m_api->getSyncRevision();
-    connect(r, &QNetworkReply::finished, this, [this, r] {
+    m_remotePollInFlight = true;
+    const qint64 since = m_remoteRevision;
+    const qint64 startedAt = QDateTime::currentMSecsSinceEpoch();
+    QNetworkReply *r = m_api->getSyncRevision(since);
+    connect(r, &QNetworkReply::finished, this, [this, r, since, startedAt] {
+        m_remotePollInFlight = false;
         r->deleteLater();
         QJsonDocument doc;
         QString err;
-        if (!ApiClient::parseReply(r, &doc, &err))
-            return; // 服务端不可用或旧版无此端点：静默忽略，不影响其它功能
+        if (!ApiClient::parseReply(r, &doc, &err)) {
+            m_remoteTimer->start(5000); // 服务端不可用：退避重试，不影响其它功能
+            return;
+        }
         const qint64 rev =
             doc.object().value(QStringLiteral("revision")).toVariant().toLongLong();
         if (m_remoteRevision < 0) { // 首次：只记录基线，避免启动时白刷一遍
             m_remoteRevision = rev;
+            m_remoteTimer->start(0);
             return;
         }
-        if (rev == m_remoteRevision)
-            return;
-        m_remoteRevision = rev;
-        // 走轻量刷新入口：不用 refreshAll —— 它会再触发一轮局域网拉取，而数据已经落地了
-        if (m_inbox) {
-            m_inbox->loadTagTree();
-            m_inbox->loadNotes(true);
+        if (rev != m_remoteRevision) {
+            m_remoteRevision = rev;
+            if (QApplication::activeModalWidget())
+                m_remoteRefreshPending = true; // 别把用户正在编辑的弹窗掀掉
+            else
+                applyRemoteRefresh();
         }
-        if (m_todo)
-            m_todo->refresh();
-        // 活动页刷新较重（图表重建）：只在正显示时刷
-        if (m_activity && m_currentPage == PAGE_ACTIVITY)
-            m_activity->refresh();
+        // 立刻续上下一轮长轮询。若服务端不支持长轮询（瞬间返回且没有变化），
+        // 退避 2 秒，避免打成本地忙轮。
+        const bool instantNoop = rev == since
+            && QDateTime::currentMSecsSinceEpoch() - startedAt < 1000;
+        m_remoteTimer->start(instantNoop ? 2000 : 0);
     });
+}
+
+// 远端数据落地后的轻量刷新：不动服务端、不再触发一轮拉取（数据已经在本地了）
+void MainWindow::applyRemoteRefresh()
+{
+    if (m_inbox) {
+        m_inbox->loadTagTree();
+        m_inbox->loadNotes(true);
+    }
+    if (m_todo)
+        m_todo->refresh();
+    // 活动页刷新较重（图表重建）：只在正显示时刷
+    if (m_activity && m_currentPage == PAGE_ACTIVITY)
+        m_activity->refresh();
 }
 
 QStringList MainWindow::applyShortcuts()

@@ -24,9 +24,7 @@ public:
     explicit SyncService(ApiClient *api, QObject *parent = nullptr);
 
     const QList<SyncDevice> &devices() const { return m_devices; }
-    // 是否已有任何「已配对且在线」的对端（自动推送据此判断是否立即推）
-    bool anyPeerOnline() const;
-    // 同步总开关（视图配置页加载/保存后回写，自动推送据此判断是否立即推）
+    // 同步总开关（视图配置页加载/保存后回写）
     bool isEnabled() const { return m_enabled; }
     void setEnabled(bool on) { m_enabled = on; }
 
@@ -54,7 +52,6 @@ signals:
 
 private slots:
     void onRefreshTimer();
-    void onLocalDataChanged();
     void processSyncQueue();
 
 private:
@@ -67,7 +64,6 @@ private:
 
     ApiClient *m_api = nullptr;
     QTimer *m_refreshTimer = nullptr;
-    QTimer *m_syncDebounce = nullptr;
 
     QList<SyncDevice> m_devices;
     QStringList m_syncQueue;

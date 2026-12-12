@@ -23,10 +23,6 @@ public:
     QString baseUrl() const { return m_baseUrl; }
     QString deviceId() const { return m_deviceId; }
 
-signals:
-    // 本机数据写操作成功（notes/todo 等路径），局域网同步页据此做去抖即时推送
-    void localDataChanged();
-
 public:
     // 笔记 CRUD
     // excludeTags：反向筛选，排除含这些标签（及其子标签）的笔记（服务端 ?exclude_tag= 重复参数）
@@ -85,9 +81,10 @@ public:
     QNetworkReply *getSyncSnapshot();                                     // GET /snapshot
     QNetworkReply *applySnapshot(const QJsonObject &snap);                // POST /apply
     QNetworkReply *getSyncStatus();                                       // GET /status
-    // GET /revision：数据修订号。远端数据落地后该值才变，客户端低频轮询它来决定
-    // 是否刷新列表（无变更的自动同步轮不写日志，不能靠日志判断）
-    QNetworkReply *getSyncRevision();
+    // GET /revision：数据修订号。远端数据落地后该值才变。
+    // since >= 0 时走长轮询（服务端挂起直到变化或 timeoutMs 到期），远端落地后毫秒级刷新；
+    // since < 0 时立即返回当前值（仅取基线）。
+    QNetworkReply *getSyncRevision(qint64 since = -1, int timeoutMs = 25000);
     QNetworkReply *getTrash(const QString &kind = QString());             // GET /trash
     QNetworkReply *restoreTrash(qint64 id);                               // POST /trash/<id>/restore
     QNetworkReply *deleteTrash(qint64 id);                                // DELETE /trash/<id>

@@ -24,26 +24,9 @@ SyncService::SyncService(ApiClient *api, QObject *parent)
     connect(m_refreshTimer, &QTimer::timeout, this, &SyncService::onRefreshTimer);
     m_refreshTimer->start();
 
-    // 事件驱动同步：本机数据变更后去抖 4 秒推送一次（合并连续编辑）
-    m_syncDebounce = new QTimer(this);
-    m_syncDebounce->setSingleShot(true);
-    m_syncDebounce->setInterval(4000);
-    connect(m_syncDebounce, &QTimer::timeout, this, &SyncService::onLocalDataChanged);
-    connect(m_api, &ApiClient::localDataChanged, this, [this] {
-        if (!m_enabled)
-            return;                   // 同步总开关关闭：等服务端自动循环
-        if (!anyPeerOnline())
-            return;                   // 对端都不在线：等自动循环
-        m_syncDebounce->start();
-    });
-}
-
-bool SyncService::anyPeerOnline() const
-{
-    for (const SyncDevice &d : m_devices)
-        if (d.paired && !d.isSelf && d.isOnline)
-            return true;
-    return false;
+    // 本机数据变更的推送由服务端 write-kick 统一负责（写入落定 2s 去抖）。
+    // 客户端此前还会在 4s 后再触发一轮手动同步，等于每次编辑把整轮拉-合-推做两遍；
+    // 现在只保留服务端那一条路径。
 }
 
 void SyncService::onSyncPageOpened()
@@ -76,17 +59,6 @@ void SyncService::onSyncPageOpened()
 void SyncService::onSyncPageClosed()
 {
     // 引擎的轮询/自动推送常驻，离开页面不停止；广播停在 MainWindow（页面级）。
-}
-
-// 去抖定时器到期：本机数据在 4 秒内持续变更，合并为一次推送
-void SyncService::onLocalDataChanged()
-{
-    if (!m_enabled)
-        return;
-    if (!anyPeerOnline())
-        return;               // 对端都不在线：交给服务端自动循环
-    log(QStringLiteral("本机数据有改动，立即推送…"));
-    doSync();
 }
 
 // 探测是否处于可局域网同步的网络环境：存在至少一个非 loopback 的 IPv4 地址

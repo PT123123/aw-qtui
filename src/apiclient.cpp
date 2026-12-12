@@ -40,20 +40,9 @@ QNetworkReply *ApiClient::sendJson(const QByteArray &method, const QString &path
     QNetworkRequest req = makeRequest(path);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     const QByteArray data = QJsonDocument(body).toJson(QJsonDocument::Compact);
-    QNetworkReply *r = m_nam->sendCustomRequest(req, method, data);
-    // 本机数据变更钩子：notes/todo 等路径写成功后广播，供同步页做去抖即时推送。
-    // 只在 2xx 时触发，避免把失败的写入也同步出去。
-    if (method != QByteArrayLiteral("GET")
-        && (path.contains(QStringLiteral("note")) || path.contains(QStringLiteral("todo"))
-            || path.contains(QStringLiteral("inbox")) || path.contains(QStringLiteral("comment"))
-            || path.contains(QStringLiteral("relation")))) {
-        connect(r, &QNetworkReply::finished, this, [this, r] {
-            const QVariant sc = r->attribute(QNetworkRequest::HttpStatusCodeAttribute);
-            if (sc.isValid() && sc.toInt() >= 200 && sc.toInt() < 300)
-                emit localDataChanged();
-        });
-    }
-    return r;
+    // 本机数据变更的实时推送由服务端 write-kick 负责（/inbox/* 2xx 即触发），
+    // 客户端不再重复触发一轮同步。
+    return m_nam->sendCustomRequest(req, method, data);
 }
 
 // ------------------------------------------------------------------ //
@@ -349,9 +338,18 @@ QNetworkReply *ApiClient::getSyncStatus()
     return get(QStringLiteral("/api/0/sync/status"));
 }
 
-QNetworkReply *ApiClient::getSyncRevision()
+QNetworkReply *ApiClient::getSyncRevision(qint64 since, int timeoutMs)
 {
-    return get(QStringLiteral("/api/0/sync/revision"));
+    QString path = QStringLiteral("/api/0/sync/revision");
+    if (since < 0)
+        return get(path); // 仅取基线：立即返回，不挂起
+    path += QStringLiteral("?since=%1&timeout_ms=%2")
+                .arg(QString::number(since))
+                .arg(timeoutMs);
+    // 客户端超时略大于服务端挂起时长，让「正常超时返回」不被 Qt 提前掐断
+    QNetworkRequest req = makeRequest(path);
+    req.setTransferTimeout(timeoutMs + 5000);
+    return m_nam->get(req);
 }
 
 QNetworkReply *ApiClient::getTrash(const QString &kind)
